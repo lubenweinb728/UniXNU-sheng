@@ -133,7 +133,7 @@ static volatile uint32_t gPanEnSent, gPanEnAcked, gPanEnRetries, gPanRxCount, gP
 static volatile uint32_t gPanLastOp, gPanLastLen, gPanLastRes;
 static uint32_t sheng_ext_vblank_count(void) { return 0u; }
 static uint32_t sheng_ext_underrun_count(void) { return 0u; }
-static void sheng_ext_display_stats(uint32_t[12]) {}
+static void sheng_ext_display_stats(uint32_t e[kExtCounterCount]) { e[0] = 1; e[kExtLinear] = 37; }
 static int qcom_ps5169_set_mode(uint8_t, bool, uint16_t *id) {*id = 0x6987; return 0;}
 static int qcom_qmp_set_dp_mode(bool, bool, bool) {return 0;}
 static void sheng_ext_vblank_enable(bool) {}
@@ -347,6 +347,7 @@ static void modeChanges() {
         st.systemSleeping = false;
         const unsigned readsBefore = mdssReads;
         const size_t nLive = sheng_dp_format_report(buf, sizeof(buf));
+        CHECK(std::strstr(buf, "ext_path linear=37 ubwc=0") != nullptr);
         CHECK(nLive > 0u && std::strstr(buf, "dbg ctl1=") != nullptr && mdssReads > readsBefore);
 
         // When systemSleeping == true or pixelClkOn == false, dbg row MUST NOT touch MDSS MMIO!

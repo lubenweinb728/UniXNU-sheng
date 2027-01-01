@@ -371,6 +371,8 @@ static volatile uint32_t native_ufs_dpu_state = 0x80000000u;
 static uint32_t gSlotMapped[8];
 static uint64_t gSlotAnchor[8];
 static unsigned gUnmaps = 0;
+static unsigned gPages = 0, gCounts[kExtCounterCount] = {};
+static void extCount(ShengExtCounter c) { ++gCounts[c]; }
 static bool gStopSucceeds = true;
 static IOMemoryDescriptor *gRegComp = nullptr;
 static bool gRegReady = false;
@@ -383,6 +385,7 @@ static uint32_t native_ufs_dpu_map(unsigned slot, const uint64_t *pages, unsigne
         gSlotMapped[slot] = 0u;
         return 1u;
     }
+    gPages = count;
     gSlotMapped[slot] = 0x40000000u + slot * 0x04000000u;
     return gSlotMapped[slot];
 }
@@ -449,6 +452,7 @@ uint64_t ExtHarness::planePitch = 15360u;
 
 int main() {
     ExtHarness h{};
+    bool compressed = false;
     OSObject surf{};
     assert(h.extSurfaceStride(&surf, 0x26424741u, 1u) == 15360u);
     assert(h.extSurfaceStride(&surf, 0x26424741u, 0u) == 8192u);
@@ -462,7 +466,7 @@ int main() {
 
     // 1. Map surface with UBWC companion A into a direct slot, mark it as shownSlot.
     gRegReady = true; gRegComp = &compA; gRegTotal = tot1; gRegOff = off1; gRegPitch = pitch1; gRegFlag = flag1;
-    const int s0 = h.mapDirectSlot(&surf, &linMem);
+    const int s0 = h.mapDirectSlot(&surf, &linMem, pitch1, compressed);
     assert(s0 >= 0 && s0 < int(kExtDirectSlots));
     assert(h.directSlots[s0].compMemory == &compA && gSlotMapped[kExtSmmuSlotBase + s0] != 0u);
     h.shownSlot = s0;
@@ -470,7 +474,7 @@ int main() {
     // 2. Replace companion A with companion B while s0 is live (shownSlot).
     //    mapDirectSlot() MUST NOT return stale s0; it must keep s0 pinned and map B into another slot!
     gRegComp = &compB;
-    const int s1 = h.mapDirectSlot(&surf, &linMem);
+    const int s1 = h.mapDirectSlot(&surf, &linMem, pitch1, compressed);
     assert(s1 >= 0 && s1 != s0 && h.directSlots[s0].compMemory == &compA && h.directSlots[s1].compMemory == &compB);
     assert(gSlotMapped[kExtSmmuSlotBase + s0] != 0u && gSlotMapped[kExtSmmuSlotBase + s1] != 0u);
     assert(compA.refs == 2 && compB.refs == 2);
@@ -479,7 +483,7 @@ int main() {
     h.shownSlot = s1; // s1 live with old layout; s0 is now retired!
     gRegOff = off1 + 0x4000u; gRegTotal = gRegOff + pitch1 * 1088u; compB.len = gRegTotal;
     assert(!h.directSlotMatchesUbwc(h.directSlots[s1]));
-    const int s2 = h.mapDirectSlot(&surf, &linMem);
+    const int s2 = h.mapDirectSlot(&surf, &linMem, pitch1, compressed);
     assert(s2 >= 0 && s2 != s1 && h.directSlots[s2].ubwc.pixel_offset == gRegOff);
     assert(h.directSlots[s1].compMemory == &compB); // live stale slot s1 kept pinned
 
@@ -497,6 +501,31 @@ int main() {
     assert(gSlotMapped[4] == 0u && gSlotMapped[5] == 0u && gSlotMapped[6] == 0u);
     assert(surf.refs == 1 && linMem.refs == 1 && linMem.prepares == 0);
     assert(compA.refs == 1 && compA.prepares == 0 && compB.refs == 1 && compB.prepares == 0);
+
+    // 4K scanout fits a 32 MiB slot even with a larger backing allocation.
+    h.activeWidth = 3840u; h.activeHeight = 2160u;
+    linMem.len = compA.len = 40u << 20;
+    gRegReady = false;
+    const int linear = h.mapDirectSlot(&surf, &linMem, 15360u, compressed);
+    assert(linear >= 0 && !compressed && gPages == kExtMaxPages);
+    assert(h.mapDirectSlot(&surf, &linMem, 15360u, compressed) == linear);
+    assert(gCounts[kExtCacheHit] == 1);
+    assert(h.mapDirectSlot(&surf, &linMem, 16384u, compressed) < 0);
+    assert(h.tryStopDpuAndReleaseSlots());
+
+    // Only map the registered UBWC payload, including its metadata.
+    gRegReady = true; gRegComp = &compA;
+    gRegPitch = 15360u; gRegFlag = 256u; gRegOff = 0x24000u;
+    gRegTotal = gRegOff + 2160u * gRegPitch;
+    assert(h.mapDirectSlot(&surf, &linMem, 15360u, compressed) >= 0);
+    assert(compressed && gPages == (gRegTotal + 4095u) / 4096u);
+    assert(h.tryStopDpuAndReleaseSlots());
+    gRegTotal = (32u << 20) + 1u;
+    assert(h.mapDirectSlot(&surf, &linMem, 15360u, compressed) < 0 && compressed);
+    gRegTotal = 4096u;
+    assert(h.mapDirectSlot(&surf, &linMem, 15360u, compressed) < 0 && compressed);
+    assert(gCounts[kExtBadLayout] == 2);
+    assert(compA.refs == 1 && !compA.prepares && linMem.refs == 1 && !linMem.prepares);
 
     std::printf("PASS: ShengExternalDisplay stop-pin and UBWC slot match/selection host test\n");
     return 0;

@@ -374,6 +374,12 @@ struct ShengDpDpcdCaps {
 
 #define SHENG_DP_MAX_MODES 16u
 
+// First 12 entries retain the legacy external display counters.
+enum ShengExtCounter {
+    kExtLinear = 12, kExtCompressed, kExtCopied, kExtConverted,
+    kExtCacheHit, kExtMapFail, kExtBadLayout, kExtFlipFail, kExtCounterCount
+};
+
 struct ShengDpTiming {
     uint32_t pixel_clock_khz;
     uint16_t h_active;

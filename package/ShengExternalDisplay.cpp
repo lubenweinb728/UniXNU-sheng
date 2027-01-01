@@ -86,7 +86,7 @@ extern volatile uint32_t sheng_system_sleeping __attribute__((weak_import));
 extern volatile uint32_t native_external_display_active;
 
 IOService *sheng_external_display_allocate(void);
-void sheng_ext_display_stats(uint32_t out[12]);
+void sheng_ext_display_stats(uint32_t out[kExtCounterCount]);
 }
 
 IOReturn shengExtSendAsyncResult(io_user_reference_t *reference, IOReturn result,
@@ -110,7 +110,10 @@ constexpr unsigned kExtMaxPages     = 8192; // 32 MiB in 4 KiB pages (fits 3840x
 
 // [0]=conn [1]=w [2]=h [3]=hz [4]=timingId [5]=valOk [6]=valRej [7]=rejReason
 // [8]=flips [9]=retires [10]=vsync [11]=hotplugs
-static volatile uint32_t gExtStats[12];
+static volatile uint32_t gExtStats[kExtCounterCount];
+static inline void extCount(ShengExtCounter counter) {
+    __atomic_fetch_add(&gExtStats[counter], 1u, __ATOMIC_RELAXED);
+}
 static uint8_t *volatile gExtHalfLut = nullptr;
 
 // Match NativeLegacyDisplay: single-plane &BGA may only publish pitch on plane 0.
@@ -496,7 +499,16 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
         return true;
     }
 
-    int mapDirectSlot(OSObject *surface, IOMemoryDescriptor *memory) {
+    int mapDirectSlot(OSObject *surface, IOMemoryDescriptor *memory, uint64_t stride,
+                      bool &compressed) {
+        compressed = false;
+        constexpr uint64_t slotBytes = static_cast<uint64_t>(kExtMaxPages) * 4096u;
+        const IOByteCount memLen = memory->getLength();
+        const uint64_t linearLimit = memLen < slotBytes ? memLen : slotBytes;
+        // Validate every reuse too. Padded allocations may exceed the slot even
+        // when all rows fetched by the DPU fit. Never truncate a visible row.
+        const bool linearFits = activeHeight && activeWidth &&
+            stride >= 4ull * activeWidth && stride <= linearLimit / activeHeight;
         if (!pageList || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state >> 31)) {
             return -1;
         }
@@ -505,6 +517,9 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
         for (unsigned k = 0; k < kExtDirectSlots; ++k) {
             if (directSlots[k].surface == surface && directSlots[k].memory == memory) {
                 if (directSlotMatchesUbwc(directSlots[k])) {
+                    compressed = directSlots[k].ubwc.active != 0u;
+                    if (!compressed && !linearFits) return -1;
+                    extCount(kExtCacheHit);
                     directSlots[k].used = directClock;
                     return static_cast<int>(k);
                 }
@@ -542,8 +557,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
             slot = {};
         }
 
-        const IOByteCount memLen = memory->getLength();
-        if (!memLen || memLen > static_cast<IOByteCount>(kExtMaxPages) * 4096u) return -1;
+        if (!memLen) return -1;
         if (memory->prepare() != kIOReturnSuccess) return -1;
 
         IOByteCount seg0Len = 0;
@@ -555,21 +569,36 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
             &native_dpu_retain_ubwc_companion) {
             uint32_t uTotal = 0u, uOff = 0u, uPitch = 0u, uFlag = 0u;
             if (native_dpu_retain_ubwc_companion(anchorPa, &compMem, &uTotal, &uOff, &uPitch, &uFlag)) {
+                compressed = true;
                 IOMemoryDescriptor *checkMem = compMem ? compMem : memory;
                 if (sheng_dp_ubwc_covers(uTotal, uOff, uPitch, uFlag, activeWidth, activeHeight) &&
                     checkMem->getLength() >= uTotal &&
-                    checkMem->getLength() <= static_cast<IOByteCount>(kExtMaxPages) * 4096u) {
+                    uTotal <= slotBytes) {
                     ubwc = {static_cast<uint8_t>(1u), uOff, uPitch, uFlag, uTotal};
-                } else if (compMem) {
-                    compMem->complete();
-                    compMem->release();
-                    compMem = nullptr;
+                } else {
+                    if (compMem) {
+                        compMem->complete();
+                        compMem->release();
+                    }
+                    extCount(kExtBadLayout);
+                    memory->complete();
+                    return -1;
                 }
+            } else if (&native_dpu_query_ubwc_surface &&
+                       native_dpu_query_ubwc_surface(anchorPa, nullptr, nullptr, nullptr, nullptr)) {
+                // A registered companion whose prepare failed is not linear.
+                compressed = true;
+                memory->complete();
+                return -1;
             }
+        }
+        if (!compressed && !linearFits) {
+            memory->complete();
+            return -1;
         }
 
         IOMemoryDescriptor *mapMem = compMem ? compMem : memory;
-        const IOByteCount mapLen = mapMem->getLength();
+        const IOByteCount mapLen = compressed ? ubwc.total_bytes : linearLimit;
         unsigned count = 0;
         bool ok = (mapLen > 0 && mapLen <= static_cast<IOByteCount>(kExtMaxPages) * 4096u);
         for (IOByteCount off = 0; off < mapLen && ok; ) {
@@ -1011,13 +1040,19 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
         const bool isHalf = extIsHalf(fmt, planes);
 
         if (extIsBgra(fmt, planes)) {
-            const int slotIdx = mapDirectSlot(surface, memory);
+            bool compressed = false;
+            const int slotIdx = mapDirectSlot(surface, memory, srcStride, compressed);
+            if (slotIdx < 0) {
+                extCount(kExtMapFail);
+                if (compressed) { finishTransfer(request); return; }
+            }
             if (slotIdx >= 0) {
                 const DirectSlot &ds = directSlots[slotIdx];
                 const ShengDpUbwc *u = ds.ubwc.active ? &ds.ubwc : nullptr;
                 const uint32_t effStride = u ? u->pixel_pitch : static_cast<uint32_t>(srcStride);
                 const uint32_t fcBefore = sheng_dp_dpu_frame_count();
                 if (sheng_dp_dpu_flip_ubwc(ds.iova, effStride, activeWidth, activeHeight, false, u)) {
+                    extCount(u ? kExtCompressed : kExtLinear);
                     transferred = true;
                     pendingSlot = slotIdx;
                     latchRequest = request;
@@ -1027,6 +1062,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
                     if (latchTimer) latchTimer->setTimeoutUS(2000);
                     return;
                 }
+                extCount(kExtFlipFail);
                 if (u != nullptr) {
                     // Never fall back to linear CPU scratch copy for a compressed UBWC surface.
                     finishTransfer(request);
@@ -1072,12 +1108,19 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
                 }
                 if (ok) {
                     extCleanDcachePoC(reinterpret_cast<uintptr_t>(dst), scratchBytes);
+                    const uint32_t before = sheng_dp_dpu_frame_count();
+                    if (!sheng_dp_dpu_flip(scratchIova, scratchStride, activeWidth, activeHeight, false)) {
+                        extCount(kExtFlipFail);
+                        OSSafeReleaseNULL(view);
+                        finishTransfer(request);
+                        return;
+                    }
+                    extCount(isHalf ? kExtConverted : kExtCopied);
                     transferred = true;
                     pendingSlot = -1;
                     latchRequest = request;
                     latchStart = mach_absolute_time();
-                    latchFrameCount = sheng_dp_dpu_frame_count();
-                    sheng_dp_dpu_flip(scratchIova, scratchStride, activeWidth, activeHeight, false);
+                    latchFrameCount = before;
                     __atomic_fetch_add(&gExtStats[8], 1u, __ATOMIC_RELAXED);
                     OSSafeReleaseNULL(view);
                     if (latchTimer) latchTimer->setTimeoutUS(2000);
@@ -1751,8 +1794,8 @@ extern "C" {
 IOService *sheng_external_display_allocate(void) {
     return new ShengExternalDisplay;
 }
-void sheng_ext_display_stats(uint32_t out[12]) {
+void sheng_ext_display_stats(uint32_t out[kExtCounterCount]) {
     if (!out) return;
-    for (unsigned i = 0; i < 12u; ++i) out[i] = gExtStats[i];
+    for (unsigned i = 0; i < kExtCounterCount; ++i) out[i] = __atomic_load_n(&gExtStats[i], __ATOMIC_RELAXED);
 }
 }

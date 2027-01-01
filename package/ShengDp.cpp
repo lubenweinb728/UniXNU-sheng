@@ -34,7 +34,7 @@ void sheng_ext_vblank_enable(bool on) __attribute__((weak_import));
 uint32_t sheng_ext_vblank_count(void) __attribute__((weak_import));
 uint32_t sheng_ext_underrun_count(void) __attribute__((weak_import));
 bool sheng_display_standby_wait_awake(void) __attribute__((weak_import));
-void sheng_ext_display_stats(uint32_t out[12]) __attribute__((weak_import));
+void sheng_ext_display_stats(uint32_t out[kExtCounterCount]) __attribute__((weak_import));
 bool native_dpu_ubwc_ready(void) __attribute__((weak_import));
 uint32_t native_dpu_ubwc_hbb(void) __attribute__((weak_import));
 void sheng_battery_pan_reenable(void) __attribute__((weak_import));
@@ -2092,12 +2092,15 @@ size_t sheng_dp_format_report(char *out, size_t capacity) {
     snap.pan_last_res = __atomic_load_n(&gPanLastRes, __ATOMIC_ACQUIRE);
     size_t pos = sheng_dp_format_status(out, capacity, &snap);
     if (&sheng_ext_display_stats && pos + 1u < capacity) {
-        uint32_t e[12] = {};
+        uint32_t e[kExtCounterCount] = {};
         sheng_ext_display_stats(e);
         if (e[0] || e[5] || e[6] || e[11]) {
             const int n = snprintf(out + pos, capacity - pos,
-                                   "ext conn=%u %ux%u@%u val=%u/%u(r%u) flip=%u/%u vsync=%u hp=%u\n",
-                                   e[0], e[1], e[2], e[3], e[5], e[6], e[7], e[8], e[9], e[10], e[11]);
+                                   "ext conn=%u %ux%u@%u val=%u/%u(r%u) flip=%u/%u vsync=%u hp=%u\n"
+                                   "ext_path linear=%u ubwc=%u copy=%u half=%u hit=%u mapfail=%u badlayout=%u flipfail=%u\n",
+                                   e[0], e[1], e[2], e[3], e[5], e[6], e[7], e[8], e[9], e[10], e[11],
+                                   e[kExtLinear], e[kExtCompressed], e[kExtCopied], e[kExtConverted],
+                                   e[kExtCacheHit], e[kExtMapFail], e[kExtBadLayout], e[kExtFlipFail]);
             if (n > 0) pos = (static_cast<size_t>(n) < capacity - pos) ? pos + static_cast<size_t>(n) : capacity - 1u;
         }
     }

@@ -830,7 +830,7 @@ extern int sheng_dp_control(int set, int value) __attribute__((weak_import));
 static int unixnu_dp_status SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
   if (!&sheng_dp_format_report) return ENOTSUP;
-  const size_t capacity = 2048u;
+  const size_t capacity = 4096u;
   char *text = IOMallocData(capacity);
   if (!text) return ENOMEM;
   const size_t length = sheng_dp_format_report(text, capacity);
