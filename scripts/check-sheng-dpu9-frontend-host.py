@@ -55,7 +55,7 @@ def run_layers(gop, target):
     tests = target / 'Test'
     tests.mkdir()
     shutil.copyfile(gop / 'Test/test_dpu_backend.cpp', tests / 'test_dpu_backend.cpp')
-    for source in [TESTS / 'sheng_dpu9_layers_host.cpp', tests / 'test_dpu_backend.cpp']:
+    for source in [TESTS / 'sheng_dpu9_queue_host.cpp', TESTS / 'sheng_dpu9_layers_host.cpp', tests / 'test_dpu_backend.cpp']:
         exe = target / source.stem
         subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
                         '-Wno-pointer-bool-conversion', '-Wno-tautological-pointer-compare',
@@ -71,6 +71,11 @@ def run_swaps(gop, target):
         if header.name not in OUTPUTS:
             shutil.copyfile(header, target / header.name)
     source = (gop / 'Test/check-multilayer.py').read_text()
+    # The upstream fixture extracts kickOnceMultiLayer without the family TAILQ.
+    # Exercise the real scheduling methods separately in sheng_dpu9_queue_host.
+    source = once(source, '    const OriginalLegacySwapRequest *pendingReq = nullptr;',
+                  '    bool cursorCredit = false; template<class T> void recordSubmission(const T &) {}\n'
+                  '    const OriginalLegacySwapRequest *pendingReq = nullptr;')
     # The stock source checks also cover methods kept in the board includes.
     source = once(source, 'text = source.read_text()', '''text = source.read_text()
 for inc in repo.glob('ShengDpu9*.inc'):

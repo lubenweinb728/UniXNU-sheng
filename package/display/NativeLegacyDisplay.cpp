@@ -171,6 +171,7 @@ extern "C" { volatile uint32_t native_legacy_frame_lag[8]; }
 /* Wave 3 R3-1 (2-stage PLL-aware latchTimer): [0] coarse_sleeps, [1] fine_polls, [2] coarse_overshoots. */
 extern "C" { volatile uint64_t native_legacy_latch_stats[3]; }
 extern "C" { volatile uint32_t native_legacy_plane_stats[28]; }
+extern "C" { volatile uint32_t sheng_dpu_policy[16]={2}; }
 extern "C" { volatile uint64_t native_legacy_video_store[8]; }
 
 static inline uint16_t obs5Crc12(uint64_t top36) {
@@ -1162,6 +1163,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         }
     }
     void resetMultiLayerOnCancel() {
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+        cursorCredit=false;
+#endif
         if(!ml)return;
         mlReleaseReservations();
         const IOInterruptState st=mlLock();
@@ -1411,7 +1415,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     static void fenceWakeFired(OSObject *owner,IOInterruptEventSource *,int) {
         static_cast<NativeLegacyDisplay *>(owner)->fenceTick(true);
     }
-    bool presentNotDue(const OriginalLegacySwapRequest *request) {
+    bool presentNotDue(const OriginalLegacySwapRequest *request,bool preview=false) {
         if(!gopTimedPresent || !request || !vsyncInterval || (!vsyncArmed && !latchRequest))return false;
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
         uint64_t requested=0;
@@ -1423,6 +1427,8 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         const uint64_t effPeriod=measuredPeriod?measuredPeriod:vsyncInterval;
         const native_timed_present::Clock clock={nowAbs,nowCont,vsyncPllAnchor,effPeriod,horizon,validatedMachAt(request),false,measuredPeriod!=0};
         const auto d=native_timed_present::decide(requested,clock);
+        // A queue preview must not arm a wakeup or charge a latch-up twice.
+        if(preview)return !native_timed_present::due(d);
         if(d==native_timed_present::Decision::LatchupBroken) {
             __atomic_fetch_add(&native_legacy_latchup_broken,1ull,__ATOMIC_RELAXED);
         }
@@ -4611,6 +4617,7 @@ public:
                 stat(9);note(4,-1,request);noteFlipDelay(request);
                 shadowValid=false;
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+                recordSubmission(plan);
                 if(activateOnlyPendingSwap(request))ml->activeRequest=request;
 #endif
                 latchRequest=request;transferred=true;
@@ -4769,6 +4776,7 @@ public:
                 stat(9);note(4,slots[0],request);noteFlipDelay(request);
                 shadowValid=false;
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+                recordSubmission(plan);
                 // Commit in-flight ownership into family current_swap at submit time (matching caihong
                 // PadDpuScanout.inc:3044) so macOS TAILQ_INSERT_HEAD cursor swaps can never slip ahead
                 // of latchRequest and strand it as an unretired st=1 zombie in the pending queue.
@@ -4817,6 +4825,9 @@ public:
             }
             stat(2);return;
         }
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+        scheduleDesktop();
+#endif
         const OriginalLegacySwapRequest *request=pendingSwapRequest();
         if(!request){stat(4);return;}
         // Complete a confirmed request previously displaced by a priority swap (M7).
@@ -5139,6 +5150,7 @@ public:
     uint64_t pendingSwapTime;    // no initializer: IOKit objects are zero-allocated
     uint64_t pendingSwapAbsTime; // mach_absolute_time for relbufinfo_notify_dispatch
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+#include "ShengDpu9Queue.inc"
     const OriginalLegacySwapRequest *familyCurrentSwap() const {
         const OriginalLegacySwapRequest *cur=nullptr;
         memcpy(&cur,reinterpret_cast<const unsigned char *>(this)+kLegacyCurrentSwap,sizeof(cur));

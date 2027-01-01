@@ -10,7 +10,7 @@ INPUTS = {
     'NativeLegacyDisplay.cpp': 'cc5c7439f72b527bc2c69c2be11471dfb9f0b8881352b3b4885e135a39c6d008',
 }
 OUTPUTS = tuple(INPUTS)
-INCLUDES = ('ShengDpu9Motion.h', 'ShengDpu9Layers.inc', 'ShengDpu9Video.inc', 'ShengDpu9Planes.inc')
+INCLUDES = ('ShengDpu9Queue.inc', 'ShengDpu9Motion.h', 'ShengDpu9Layers.inc', 'ShengDpu9Video.inc', 'ShengDpu9Planes.inc')
 
 
 def stage_frontend(gop: Path, display: Path, dest: Path) -> None:

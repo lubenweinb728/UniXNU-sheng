@@ -129,6 +129,7 @@ for base, (name, suffix) in abi['names'].items():
 leaves = ' '.join(f'LEAF({i})' for i in abi['leaves'])
 # The macOS family's swap request and notification fields (gen-board-abi.py); the iPadOS header has none of them.
 MACOS_CONSTANTS = ('#define NATIVE_LEGACY_MACOS 1\n'
+    f"static constexpr unsigned kLegacyHead={D['head']},kLegacyTail={D['tail']},kRequestPrev={R['prev']};\n"
     f"static constexpr unsigned kLegacyCurrentSwap={D['current']};\n"
     f"static constexpr unsigned kRequestDropReasons={R.get('drop_reasons', 0)},kRequestSwapInfoA={R.get('swap_info_a', 0)},kRequestSwapInfoB={R.get('swap_info_b', 0)};\n"
     f"static constexpr unsigned kLegacySwapInfoTime={D.get('swap_info_time', 0)},kLegacySwapInfoHeld={D.get('swap_info_held', 0)};\n"

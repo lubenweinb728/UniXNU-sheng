@@ -5,7 +5,8 @@
 // per-page SMMU leaf audit, producer live-scanout write-wait, and dynamic
 // refresh-rate / VFP DCS hooks while keeping the built-in 2-pipe VIG0+VIG1
 // linear BGRA direct scanout and GOP copy fallback intact when unregistered.
-#pragma once
+#ifndef SHENG_NATIVE_DPU_BACKEND_H
+#define SHENG_NATIVE_DPU_BACKEND_H
 #include <stdint.h>
 #include <stddef.h>
 
@@ -472,3 +473,4 @@ void native_dpu_scanout_released(void) __attribute__((weak_import));
 // Board-only hook. A zero sample cannot confirm a frame on either interface.
 uint64_t native_dpu_wake_counters(const NativeDpuBackendOps *ops);
 }
+#endif // SHENG_NATIVE_DPU_BACKEND_H
