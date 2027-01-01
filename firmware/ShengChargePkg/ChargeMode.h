@@ -4,33 +4,51 @@
 
 enum charge_mode { ModeMissing, ModeCharger, ModeOther };
 
-// Only accept a single, complete argument in a terminated FDT string.
-// Explicit modes, including recovery and fastboot, take priority over AC.
-static inline enum charge_mode charge_mode(const char *args, int size)
+static inline int blank(char c)
 {
-    const char key[] = "androidboot.mode=";
-    const char value[] = "charger";
+    return c == ' ' || c == '\t' || c == '\r';
+}
+
+// Parse one key per bootconfig line, or space-delimited kernel arguments.
+// Never interpret text inside another quoted value as a boot mode.
+static inline enum charge_mode parse_mode(const char *s, int n, int lines)
+{
+    const char key[] = "androidboot.mode";
+    const char val[] = "charger";
     enum charge_mode mode = ModeMissing;
-    if (!args || size <= 0) return ModeMissing;
-    if (args[size - 1] != 0) return ModeOther;
     int i = 0;
-    while (i < size - 1) {
-        if (args[i] == ' ' || args[i] == '\t') { ++i; continue; }
-        int start = i;
-        while (i < size - 1 && args[i] != ' ' && args[i] != '\t') {
-            if (!args[i] || args[i] == '"' || args[i] == '\'') return ModeOther;
+    while (i < n) {
+        if (blank(s[i]) || s[i] == '\n') { ++i; continue; }
+        int a = i, q = 0;
+        while (i < n && s[i] != '\n' && (lines || q || !blank(s[i]))) {
+            if (!s[i]) return ModeOther;
+            if (!q && (s[i] == '"' || s[i] == 39)) q = s[i];
+            else if (q == s[i]) q = 0;
             ++i;
         }
+        if (q) return ModeOther;
         int j = 0;
-        while (start < i && key[j] && args[start] == key[j]) { ++start; ++j; }
+        while (a < i && key[j] && s[a] == key[j]) { ++a; ++j; }
         if (key[j]) continue;
+        while (a < i && blank(s[a])) ++a;
+        if (a == i || s[a++] != '=') continue;
         if (mode != ModeMissing) return ModeOther;
+        while (a < i && blank(s[a])) ++a;
+        int end = i;
+        while (end > a && blank(s[end-1])) --end;
+        if (end-a >= 2 && s[a] == '"' && s[end-1] == '"') { ++a; --end; }
         j = 0;
-        while (start < i && value[j] && args[start] == value[j]) { ++start; ++j; }
-        if (start != i || value[j]) return ModeOther;
+        while (a < end && val[j] && s[a] == val[j]) { ++a; ++j; }
+        if (a != end || val[j]) return ModeOther;
         mode = ModeCharger;
     }
     return mode;
+}
+
+static inline enum charge_mode charge_mode(const char *s, int n)
+{
+    if (!s || n <= 0) return ModeMissing;
+    return s[n-1] ? ModeOther : parse_mode(s, n-1, 0);
 }
 
 static inline int charge_wait(enum charge_mode mode, int offmode, int present)

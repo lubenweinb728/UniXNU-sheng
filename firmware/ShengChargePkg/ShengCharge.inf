@@ -17,6 +17,9 @@
   QcomPkg/QcomPkg.dec
 
 [LibraryClasses]
+  BaseLib
+  DxeServicesTableLib
+  UefiLib
   BaseMemoryLib
   DebugLib
   FdtLib
