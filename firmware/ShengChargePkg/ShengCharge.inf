@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = ShengCharge
+  FILE_GUID = 14A900B8-77EA-4761-BEE3-C1BD29916163
+  MODULE_TYPE = UEFI_APPLICATION
+  LIBRARY_CLASS = ShengChargeLib|UEFI_APPLICATION
+  CONSTRUCTOR = ShengChargeEntry
+
+[Sources]
+  ShengCharge.c
+  ChargeMode.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+  QcomPkg/QcomPkg.dec
+
+[LibraryClasses]
+  BaseMemoryLib
+  DebugLib
+  FdtLib
+  HobLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+
+[Guids]
+  gSiliciumEntryArgHobGuid
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gChargerExProtocolGuid
