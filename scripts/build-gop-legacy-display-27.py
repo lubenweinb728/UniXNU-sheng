@@ -1290,7 +1290,7 @@ sources += [USB / 'QcomDwc3.cpp', USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h',
 
 
 if paired:
-    sources += [ROOT / 'scripts/sheng_dpu9_frontend.py', display / 'GopFramebuffer.patch']
+    sources += [ROOT / 'scripts/sheng_dpu9_frontend.py']
     sources += [frontend / name for name in (*OUTPUTS, *INCLUDES)]
 
 
