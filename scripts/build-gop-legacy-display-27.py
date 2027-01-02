@@ -904,7 +904,8 @@ xhci_header += f'}};\nstatic_assert(sizeof(AppleUSBXHCI)=={xhci_abi["instance_si
 usb_flags = ('-I', str(USB_OUT), '-I', str(USB), '-I', str(KITS))
 usb_phy = DEVICE / 'package/ShengUsb3Phy.h'
 phy_flags = ('-include', str(usb_phy)) if BUILD == '26C5035r' else ()
-compile_cpp(USB / 'QcomDwc3.cpp', USB_OUT / 'QcomDwc3.o', usb_flags + phy_flags)
+usb_source = DEVICE / 'package/usb/QcomDwc3.cpp' if phy_flags else USB / 'QcomDwc3.cpp'
+compile_cpp(usb_source, USB_OUT / 'QcomDwc3.o', usb_flags + phy_flags)
 compile_cpp(KITS / 'UsbProbe.cpp', USB_OUT / 'UsbProbe.o', usb_flags)
 usb_raw = (USB_OUT / 'QcomDwc3.o').read_bytes()
 usb_found = object_symbols(usb_raw)
@@ -1290,7 +1291,7 @@ if stock_manifest:
     sources += [Path(stock_manifest).resolve()]
 if phy_flags:
     sources.append(usb_phy)
-sources += [USB / 'QcomDwc3.cpp', USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h', USB / 'QcomUcsi.h', ROOT / f'scripts/usb-xdci-{BUILD}.json', ROOT / f'scripts/usb-xhci-{BUILD}.json']
+sources += [usb_source, USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h', USB / 'QcomUcsi.h', ROOT / f'scripts/usb-xdci-{BUILD}.json', ROOT / f'scripts/usb-xhci-{BUILD}.json']
 
 
 if paired:
