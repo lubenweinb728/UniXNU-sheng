@@ -88,7 +88,7 @@
             if(after ? read(after,kRequestPrev)!=link(r,kRequestNext)
                      : read(this,kLegacyTail)!=link(r,kRequestNext)){queueCount(11);return;}
             queueCount(2);
-            if(mode!=2)return;
+            if(mode!=2 && mode!=4 && mode!=5)return;
             // Move just this node. Preserve cursor order and all family ownership.
             write(before,kRequestNext,after);
             if(after)write(after,kRequestPrev,prev);

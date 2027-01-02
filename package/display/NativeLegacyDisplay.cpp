@@ -171,7 +171,7 @@ extern "C" { volatile uint32_t native_legacy_frame_lag[8]; }
 /* Wave 3 R3-1 (2-stage PLL-aware latchTimer): [0] coarse_sleeps, [1] fine_polls, [2] coarse_overshoots. */
 extern "C" { volatile uint64_t native_legacy_latch_stats[3]; }
 extern "C" { volatile uint32_t native_legacy_plane_stats[28]; }
-extern "C" { volatile uint32_t sheng_dpu_policy[16]={2}; }
+extern "C" { volatile uint32_t sheng_dpu_policy[22]={0}; }
 extern "C" { volatile uint64_t native_legacy_video_store[8]; }
 
 static inline uint16_t obs5Crc12(uint64_t top36) {
@@ -866,6 +866,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         uint32_t background;
         bool bgUpdated;
         bool blank;
+        bool cursorCovered;
         bool valid;
     };
     struct LayerCurState {
@@ -877,7 +878,13 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         native_dpu::VideoInfo video;
         native_dpu::UbwcInfo ubwc;
     };
+    struct CursorBatch {
+        uint64_t follower;
+        native_dpu::Geometry position;
+        bool desktop;
+    };
     struct MultiLayerState {
+        CursorBatch batch;
         static constexpr unsigned kPlanSlots=32;
         static constexpr unsigned kMaxSlots=native_dpu::kMaxDirectSlots;
         unsigned maxLayers;
@@ -1165,6 +1172,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     void resetMultiLayerOnCancel() {
 #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
         cursorCredit=false;
+        if(ml)ml->batch={};
 #endif
         if(!ml)return;
         mlReleaseReservations();
@@ -2590,6 +2598,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
                 ml->pendingSlots[l]=-1;
                 ml->curLayerState[l]=ml->nextLayerState[l];
             }
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+            confirmCursorBatchLocked();
+#endif
             ml->curBackground=ml->nextBackground;
             ml->reservedSlotMask=0u;
             ml->pendingHasCounter=false;
@@ -4465,6 +4476,9 @@ public:
     }
     // Multi-layer direct scanout execution path. Returns true when handled (flipped, blanked, deferred on fence,
     // or retired); returns false ONLY when a single BGRA/RGhA layer failed direct mapping and may safely use CPU/GPU fallback.
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+#include "ShengDpu9Batch.inc"
+#endif
     bool kickOnceMultiLayer(const OriginalLegacySwapRequest *request) {
         if(!ml || !request)return false;
         if(latchRequest){stat(5);return true;}
@@ -4721,6 +4735,10 @@ public:
             if(nativeDpuBackendHasV2(ops) && ops->reserveScanout) {
                 ops->reserveScanout(ops->context,prepCount?prepKeys:nullptr,prepCount);
             }
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+            auto batch=cursorBatch(plan,slots[3]);
+            if(batch.follower && batch.desktop)updatedSlots[updatedCount++]=slots[3];
+#endif
             if(!gpuWroteLayers(request,updatedSlots,updatedCount,&pendingE1)) {
                 transferred=true;
                 return true;
@@ -4736,6 +4754,29 @@ public:
                 hasBackendLayout=false;
                 if(ops && ops->blank)(void)ops->blank(ops->context,false);
             }
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+            if(plan.cursorCovered && !directBoot && !ml->needsWakeFrame && !unconfirmedSlotMask &&
+               slots[3]>=0 && slots[3]==ml->shownSlots[3] && pendingSwapRequest()==request) {
+                // Even after a mode change, drain the confirmed follower once.
+                // Its producer fence and normal family retirement still run.
+                mlReleaseReservations();
+                pendingE1={};
+                queueCount(20);
+                native_legacy_transfer_observed(kIOReturnSuccess,request,0);
+                transferred=true;
+                finishTransfer(request,true,mach_absolute_time());
+                return true;
+            }
+            if(batch.follower) {
+                const auto original=descs[3].geom;
+                descs[3].geom=batch.position;
+                if(!ops || !ops->canScanout || !ops->canScanout(ops->context,descs,native_dpu::kMaxLayers)) {
+                    descs[3].geom=original;
+                    batch={};
+                    queueCount(21);
+                }
+            }
+#endif
             // Every DPU commit (including single-plane cursor/overlay or background-only updates)
             // must wait for hardware CTL_FLUSH latch before retiring so the next swap cannot
             // overwrite SSPP/LM/CTL shadow registers or pendingFlushMask mid-frame.
@@ -4750,6 +4791,9 @@ public:
                 if(fc){ml->pendingStartCounter=fc;ml->pendingHasCounter=true;}
             }
             if(flipLayers(descs,native_dpu::kMaxLayers,plan.background,slots,&plan)) {
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+                ml->batch=batch;
+#endif
                 // Backend present() published armed keys; release preparing reservations now.
                 mlReleaseReservations();
                 {

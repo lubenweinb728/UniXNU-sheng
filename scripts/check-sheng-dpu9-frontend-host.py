@@ -76,6 +76,18 @@ def run_swaps(gop, target):
     source = once(source, '    const OriginalLegacySwapRequest *pendingReq = nullptr;',
                   '    bool cursorCredit = false; template<class T> void recordSubmission(const T &) {}\n'
                   '    const OriginalLegacySwapRequest *pendingReq = nullptr;')
+    source = once(source, '    const OriginalLegacySwapRequest *queuedAfter(const OriginalLegacySwapRequest *) const { return nullptr; }', """
+    const OriginalLegacySwapRequest *following = nullptr;
+    const OriginalLegacySwapRequest *queuedAfter(const OriginalLegacySwapRequest *r) const {
+        return r == pendingReq ? following : nullptr;
+    }
+    Display *getWorkLoop() { return this; }
+    bool inGate() const { return true; }
+    bool early = false;
+    bool presentNotDue(const OriginalLegacySwapRequest *, bool) { return early; }
+    static void queueCount(unsigned i) { ++sheng_dpu_policy[i]; }
+""")
+    source = once(source, '        ++retireCalls;', '        if (ml && ml->activeRequest == r) ml->activeRequest = nullptr;\n        ++retireCalls;')
     # The stock source checks also cover methods kept in the board includes.
     source = once(source, 'text = source.read_text()', '''text = source.read_text()
 for inc in repo.glob('ShengDpu9*.inc'):
@@ -87,6 +99,7 @@ static uint64_t splitSample;
 extern "C" uint64_t native_dpu_wake_counters(const NativeDpuBackendOps *) { return splitSample; }
 static volatile uint64_t native_legacy_video_store[8];
 static volatile uint32_t native_legacy_plane_stats[28];
+static uint32_t sheng_dpu_policy[22];
 struct IOMemoryDescriptor : OSObject {
     unsigned flags = 0, calls = 0, failAt = 0;
     uint64_t stored = 0, first = 0, last = 0;

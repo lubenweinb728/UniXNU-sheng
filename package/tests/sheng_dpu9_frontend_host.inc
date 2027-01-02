@@ -144,6 +144,59 @@
     assert(panel.latchRequest == &clone);
     tick();
     assert(native_legacy_plane_stats[25] == 0x6f3 && native_legacy_plane_stats[26] == distinct);
+#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
+    images[1] = images[2] = nullptr;
+    auto desktop = frame(15);
+    submit(desktop);
+    tick();
+    auto pair = [&](unsigned mode, bool base, bool priority, bool early, bool changeCrop=false) {
+        sheng_dpu_policy[0] = mode;
+        panel.early = early;
+        dst[3][0] += 2;
+        auto leader = frame(base ? 1 : 8);
+        ++dst[3][0];
+        if (changeCrop) crop[3][2] = dst[3][2] = 60;
+        auto follower = frame(8);
+        crop[3][2] = dst[3][2] = 64;
+        assert(panel.validateSwapMultiLayer(priority ? &follower : &leader));
+        assert(panel.validateSwapMultiLayer(priority ? &leader : &follower));
+        panel.pendingReq = &leader;
+        panel.following = &follower;
+        auto callsBefore = gB.presentCalls;
+        const bool combined = !early && !changeCrop && (mode == 5 || (mode == 4 && !base));
+        auto saved = sheng_dpu_policy[20];
+        auto confirmed = sheng_dpu_policy[base ? 19 : 18];
+        assert(panel.kickOnceMultiLayer(&leader) && panel.latchRequest == &leader);
+        assert(sheng_dpu_policy[base ? 19 : 18] == confirmed);
+        sheng_dpu_policy[0] = 0; // Changing mode cannot invalidate in-flight work.
+        panel.pendingReq = &follower;
+        panel.following = nullptr;
+        tick();
+        assert(sheng_dpu_policy[base ? 19 : 18] == confirmed + unsigned(combined));
+        if (combined) assert(slots.curLayerState[3].geom.dx == dst[3][0] - unsigned(priority));
+        panel.early = false;
+        if (combined) {
+            panel.gpuLayersReady = false;
+            assert(panel.kickOnceMultiLayer(&follower));
+            assert(panel.mlIsValidated(&follower) && sheng_dpu_policy[20] == saved);
+            panel.gpuLayersReady = true;
+        }
+        assert(panel.kickOnceMultiLayer(&follower));
+        assert(sheng_dpu_policy[20] == saved + unsigned(combined));
+        assert(gB.presentCalls == callsBefore + (combined ? 1 : 2));
+        if (!combined) tick();
+        assert(!panel.latchRequest && !panel.mlIsValidated(&follower));
+        panel.pendingReq = nullptr;
+    };
+    pair(0, false, false, false);
+    pair(4, false, true, false);
+    pair(4, false, false, false);
+    pair(4, true, false, false);
+    pair(5, true, false, true);
+    pair(5, true, false, false);
+    pair(5, true, false, false, true);
+    std::puts("PASS cursor pairs, priority inversion, timed fallback, joint latch and live mode switch");
+#endif
     for (auto &slot : slots.slots) if (slot.memory) slot.memory->complete();
     gDpuBackendOps = &v2Ops;
     std::puts("PASS sheng desktop + NV12 + P010 + cursor, store rejection, cursor move and split wake");

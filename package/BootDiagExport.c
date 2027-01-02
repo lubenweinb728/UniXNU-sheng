@@ -922,7 +922,7 @@ static const char d_charge_limit[] BDE_DC = "Opt-in battery charge limit percent
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_charge_limit, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_charge_limit, "I",
             d_charge_limit);
 
-extern volatile uint32_t sheng_dpu_policy[16] __attribute__((weak_import));
+extern volatile uint32_t sheng_dpu_policy[22] __attribute__((weak_import));
 static int unixnu_dpu_policy SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
   if (!&sheng_dpu_policy) return ENOTSUP;
@@ -931,21 +931,21 @@ static int unixnu_dpu_policy SYSCTL_HANDLER_ARGS {
   int mode = (int)__atomic_load_n(sheng_dpu_policy, __ATOMIC_ACQUIRE);
   const int error = sysctl_handle_int(oidp, &mode, 0, req);
   if (error || !req->newptr) return error;
-  if (mode < 0 || mode > 2) return EINVAL;
+  if (mode < 0 || mode == 3 || mode > 5) return EINVAL;
   __atomic_store_n(sheng_dpu_policy, (uint32_t)mode, __ATOMIC_RELEASE);
   return 0;
 }
-static const char d_policy[] BDE_DC = "Sheng DPU arbitration 0=stock 1=observe 2=bounded priority";
+static const char d_policy[] BDE_DC = "Sheng DPU arbitration 0=stock 1=observe 2=fair 4=coalesce 5=joint";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_dpu_policy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
             unixnu_dpu_policy, "I", d_policy);
 static int unixnu_dpu_counts SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
   if (!&sheng_dpu_policy) return ENOTSUP;
-  uint32_t v[16];
-  for (unsigned i = 0; i < 16; ++i) v[i] = __atomic_load_n(sheng_dpu_policy+i, __ATOMIC_RELAXED);
-  char text[420];
-  int n = snprintf(text, sizeof text, "mode=%u queued=%u eligible=%u promoted=%u base=%u cursor=%u slow_base=%u slow_cursor=%u throttled=%u ungated=%u busy=%u link=%u mixed=%u no_plan=%u young=%u early=%u",
-                   v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15]);
+  uint32_t v[22];
+  for (unsigned i = 0; i < 22; ++i) v[i] = __atomic_load_n(sheng_dpu_policy+i, __ATOMIC_RELAXED);
+  char text[512];
+  int n = snprintf(text, sizeof text, "mode=%u queued=%u eligible=%u promoted=%u base=%u cursor=%u slow_base=%u slow_cursor=%u throttled=%u ungated=%u busy=%u link=%u mixed=%u no_plan=%u young=%u early=%u pairs=%u mismatch=%u merged=%u joint=%u saved=%u route=%u",
+                   v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15],v[16],v[17],v[18],v[19],v[20],v[21]);
   if (n < 0 || (size_t)n >= sizeof text) return EINVAL;
   return SYSCTL_OUT(req, text, (size_t)n+1);
 }
